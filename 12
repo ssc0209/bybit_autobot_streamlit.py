@@ -1,0 +1,60 @@
+import streamlit as st
+from pybit.unified_trading import HTTP
+import pandas as pd
+import ta
+
+st.title("📈 Bybit 자동 선물 거래 봇")
+st.markdown("컴퓨터 초보자도 쉽게 사용할 수 있는 간단한 자동 거래 시스템입니다. 아래에 API 키를 입력하고 시작 버튼을 누르세요.")
+
+# 사용자 입력
+api_key = st.text_input("API Key", type="password")
+api_secret = st.text_input("API Secret", type="password")
+symbol = st.text_input("거래 심볼 (예: BTCUSDT)", value="BTCUSDT")
+qty = st.number_input("주문 수량", value=0.01)
+leverage = st.slider("레버리지 설정", 1, 50, 10)
+rsi_period = 5
+rsi_low = 45
+rsi_high = 85
+fast_ema = 90
+slow_ema = 300
+
+start = st.button("✅ 봇 시작하기")
+
+def get_signal(df):
+    df['EMA_FAST'] = ta.trend.ema_indicator(df['close'], fast_ema)
+    df['EMA_SLOW'] = ta.trend.ema_indicator(df['close'], slow_ema)
+    df['RSI'] = ta.momentum.RSIIndicator(df['close'], rsi_period).rsi()
+    last = df.iloc[-1]
+    if last['EMA_FAST'] > last['EMA_SLOW'] and last['RSI'] < rsi_low:
+        return "LONG"
+    elif last['EMA_FAST'] < last['EMA_SLOW'] and last['RSI'] > rsi_high:
+        return "SHORT"
+    else:
+        return "NONE"
+
+if start:
+    st.success("봇이 시작되었습니다. 신호를 확인 중입니다...")
+
+    try:
+        session = HTTP(api_key=api_key, api_secret=api_secret)
+        session.set_leverage(category="linear", symbol=symbol, buy_leverage=leverage, sell_leverage=leverage)
+
+        klines = session.get_kline(category="linear", symbol=symbol, interval=5, limit=300)
+        df = pd.DataFrame(klines['list'])
+        df.columns = ["timestamp", "open", "high", "low", "close", "volume", "_", "_"]
+        df = df.iloc[::-1]
+        df["close"] = df["close"].astype(float)
+
+        signal = get_signal(df)
+        st.info(f"📊 현재 시그널: **{signal}**")
+
+        if signal == "LONG":
+            session.place_order(category="linear", symbol=symbol, side="Buy", order_type="Market", qty=qty)
+            st.success("롱 포지션 진입 완료!")
+        elif signal == "SHORT":
+            session.place_order(category="linear", symbol=symbol, side="Sell", order_type="Market", qty=qty)
+            st.success("숏 포지션 진입 완료!")
+        else:
+            st.warning("지금은 진입 조건이 충족되지 않았습니다.")
+    except Exception as e:
+        st.error(f"오류 발생: {e}")
